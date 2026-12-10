@@ -171,6 +171,7 @@ SKIPPED: dict[str, str] = {
     "run_report_to_file": "reporting API; needs category and report_id; writes a file",
     # Others.
     "download_job_photos": "needs job IDs; downloads files to disk",
+    "download_call_recording": "needs call IDs; downloads files to disk",
     "export_feed": "needs category and feed; continuation-token export",
     "export_feed_to_file": "needs category and feed; writes a file",
     "servicetitan_api_call": "escape hatch; needs method and path",

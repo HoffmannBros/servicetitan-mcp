@@ -109,6 +109,36 @@ def _log(msg: str) -> None:
     print(f"[servicetitan-mcp] {msg}", file=sys.stderr, flush=True)
 
 
+def _parse_body(resp: httpx.Response, path: str) -> dict:
+    """Decode a JSON response body; describe a binary one instead of crashing.
+
+    Some endpoints answer with file bytes (call recordings and voicemails are
+    `audio/mpeg`). Calling `resp.json()` on those raised a UnicodeDecodeError
+    that hid what happened. A body that is not JSON comes back as a small
+    descriptor pointing at the download tools; a body labelled JSON that fails
+    to parse still raises, so genuine API errors stay visible.
+    """
+    if not resp.content:
+        return {}
+    mime = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    try:
+        return resp.json()
+    except ValueError:  # JSONDecodeError and UnicodeDecodeError both subclass it
+        if "json" in mime:
+            raise
+        return {
+            "binaryResponse": True,
+            "contentType": mime or None,
+            "bytes": len(resp.content),
+            "path": path,
+            "note": (
+                "The response is a file, not JSON, so its bytes are not returned "
+                "here. For call audio use download_call_recording; for job "
+                "files use download_job_photos."
+            ),
+        }
+
+
 # Module-level shared AsyncClient, lazily created.
 _shared_client: httpx.AsyncClient | None = None
 
@@ -265,7 +295,7 @@ class ServiceTitanClient:
         json_body: dict | list | None = None,
     ) -> dict:
         resp = await self._send(method, path, params=params, json_body=json_body)
-        return resp.json() if resp.content else {}
+        return _parse_body(resp, path)
 
     async def request_with_status(
         self,
@@ -277,7 +307,7 @@ class ServiceTitanClient:
     ) -> tuple[int, dict]:
         """Like `_request`, but also returns the HTTP status (e.g. 200 vs 202)."""
         resp = await self._send(method, path, params=params, json_body=json_body)
-        return resp.status_code, (resp.json() if resp.content else {})
+        return resp.status_code, _parse_body(resp, path)
 
     async def get(self, path: str, params: dict | None = None) -> dict:
         """GET request. `path` should start with / e.g. /crm/v2/tenant/{tenant}/customers"""
