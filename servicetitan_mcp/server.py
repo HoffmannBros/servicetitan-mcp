@@ -39,12 +39,15 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 
 from .attachment_export import (
+    CALL_AUDIO_KINDS,
     INCLUDE_MODES,
+    build_call_audio_stem,
     build_stem,
     classify,
     ext_from_content_type,
     file_ext,
     local_date,
+    resolve_call_audio_dir,
     resolve_photo_dir,
     selected,
 )
@@ -2623,6 +2626,114 @@ async def get_call(tenant: str, call_id: int) -> str:
     client = _resolve(tenant)
     data = await client.get_resource("telecom", "calls", call_id)
     return json.dumps(data, indent=2, default=str)
+
+
+@mcp.tool()
+async def download_call_recording(
+    tenant: str,
+    call_ids: list[int],
+    kind: str = "recording",
+    output_dir: str | None = None,
+    timezone: str = "America/Chicago",
+    overwrite: bool = False,
+) -> str:
+    """Download call recordings (or voicemails) to audio files on disk.
+
+    When to use: getting the audio of one or more calls out of ServiceTitan,
+    e.g. "download the two most recent calls" (find ids with `list_calls`,
+    using each row's `leadCall.id`). Up to 50 ids per run.
+    When NOT: to see a call's details or whether it has a recording, use
+    `get_call`. The `recordingUrl` that `get_call` returns is a web-app link
+    that needs a browser sign-in; this tool goes through the API instead.
+    Audio is never returned inline.
+
+    `kind`: "recording" (default) or "voicemail".
+
+    Files are named `{tenant}__call__{call id}__{date}__{direction}__{kind}.{ext}`
+    where `date` is the call's received date in `timezone` and `ext` comes from
+    the content type (usually mp3). Destination: `output_dir`, else
+    `$ST_OUTPUTS_DIR/call_recordings`, else the in-repo
+    `report_exports/call_recordings`. A re-run skips files already on disk
+    unless `overwrite=True`.
+
+    Returns `files` (path, bytes, content type per call), `skipped`, and
+    `errors` (calls that failed, e.g. no recording; the rest still complete).
+
+    tenant: name of a configured ServiceTitan tenant (call list_tenants)
+    """
+    mode = kind.lower().strip()
+    if mode not in CALL_AUDIO_KINDS:
+        return f"Error: 'kind' must be one of {list(CALL_AUDIO_KINDS)}."
+    ids = list(dict.fromkeys(call_ids or []))
+    if not ids:
+        return "Error: pass at least one id in 'call_ids'."
+    if len(ids) > 50:
+        return "Error: at most 50 'call_ids' per run."
+    try:
+        local_date("2000-01-01T00:00:00Z", timezone)
+    except ValueError as exc:
+        return f"Error: {exc}"
+
+    client = _resolve(tenant)
+    tenant_name = tenant.strip().lower()
+    directory = resolve_call_audio_dir(output_dir)
+
+    files: list[dict] = []
+    skipped: list[dict] = []
+    errors: list[dict] = []
+
+    for call_id in ids:
+        tmp = None
+        try:
+            data = await client.get_resource("telecom", "calls", call_id)
+            call = data.get("leadCall") or data
+            received = call.get("receivedOn") or call.get("createdOn")
+            date = local_date(received, timezone) if received else "nodate"
+            stem_name = build_call_audio_stem(
+                tenant_name, call_id, date, call.get("direction"), mode
+            )
+            if not overwrite:
+                existing = [
+                    p for p in directory.glob(f"{stem_name}.*") if p.suffix != ".partial"
+                ]
+                if existing:
+                    skipped.append({"call_id": call_id, "path": str(existing[0])})
+                    continue
+            content, content_type = await client.download(
+                f"/telecom/v2/tenant/{client.tenant_id}/calls/{call_id}/{mode}"
+            )
+            final = directory / f"{stem_name}.{ext_from_content_type(content_type)}"
+            tmp = final.with_name(final.name + ".partial")
+            tmp.write_bytes(content)
+            os.replace(tmp, final)
+        except Exception as exc:
+            if tmp is not None:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            errors.append({"call_id": call_id, "error": f"{type(exc).__name__}: {exc}"})
+            continue
+        files.append(
+            {
+                "call_id": call_id,
+                "path": str(final),
+                "bytes": len(content),
+                "content_type": content_type,
+            }
+        )
+
+    return json.dumps(
+        {
+            "directory": str(directory),
+            "kind": mode,
+            "files_written": len(files),
+            "files": files,
+            "skipped": skipped,
+            "errors": errors,
+        },
+        indent=2,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════

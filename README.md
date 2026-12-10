@@ -1,6 +1,6 @@
 # ServiceTitan MCP Server
 
-Connect Claude to ServiceTitan via API. 97 tools covering CRM, Jobs, Accounting, Estimates, Dispatch, Pricebook, Inventory, Memberships, Payroll, Marketing, Reporting, Timesheets, Telecom, Customer Interactions, and more.
+Connect Claude to ServiceTitan via API. 98 tools covering CRM, Jobs, Accounting, Estimates, Dispatch, Pricebook, Inventory, Memberships, Payroll, Marketing, Reporting, Timesheets, Telecom, Customer Interactions, and more.
 
 Multi-tenant: one server instance can query any number of ServiceTitan tenants on a per-call basis, including cross-tenant aggregation.
 
@@ -156,7 +156,7 @@ _APP_KEY per tenant. See README for the full migration.
 
 Migration takes ~5 minutes per tenant: rename the four old vars with an `ST_TENANT_<NAME>_` prefix, and add `ST_TENANTS=<name>` naming that tenant. To add additional tenants, repeat the four-var block with new names and extend `ST_TENANTS`.
 
-## Available Tools (96 + `list_tenants`)
+## Available Tools (97 + `list_tenants`)
 
 Every tool below takes `tenant: str` as its first required argument. See "Multi-Tenant Usage" above.
 
@@ -269,6 +269,7 @@ The four inventory feeds and `list_technician_ratings` take `created_before` (ex
 ### Telecom
 - `list_calls` — Phone calls (prefer `created_before`, exclusive, for the upper bound)
 - `get_call` — Get one call (with recording links) by ID
+- `download_call_recording` — Download call recordings (or voicemails) to audio files on disk, for one or more call IDs. Files are named `{tenant}__call__{call id}__{date}__{direction}__{kind}.{ext}`
 
 ### Forms
 - `list_forms` — Form templates
